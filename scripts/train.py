@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import random
 from pathlib import Path
 
@@ -29,11 +30,11 @@ def set_seed(seed: int = 42):
     """
     random.seed(seed)
     np.random.seed(seed)
+    os.environ["PYTHONHASHSEED"] = str(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
-    # For complete determinism at cost of performance:
-    # torch.backends.cudnn.deterministic = True
-    # torch.backends.cudnn.benchmark = False
+
+    torch.use_deterministic_algorithms(True)
 
 
 def parse_args():
@@ -68,20 +69,19 @@ def parse_args():
     parser.add_argument(
         "--learning-rate", type=float, default=1e-5, help="Learning rate for training"
     )
+    parser.add_argument("--seed", type=int, default=123, help="Random seed for reproducibility")
     return parser.parse_args()
 
 
 def split_train_dev(
-    samples: list[HallucinationSample], dev_ratio: float = 0.1, seed: int = 42
+    samples: list[HallucinationSample], dev_ratio: float = 0.1
 ) -> tuple[list[HallucinationSample], list[HallucinationSample]]:
     """Split the samples into train and dev sets.
 
     :param samples: List of HallucinationSample objects.
     :param dev_ratio: Ratio of the dev set.
-    :param seed: Seed for the random number generator.
     :return: Tuple of train and dev sets.
     """
-    random.seed(seed)
     random.shuffle(samples)
     dev_size = int(len(samples) * dev_ratio)
     train_samples = samples[:-dev_size]
@@ -90,10 +90,9 @@ def split_train_dev(
 
 
 def main():
-    # Set seeds for reproducibility
-    set_seed(123)
-
     args = parse_args()
+    # Set seeds for reproducibility
+    set_seed(args.seed)
     ragtruth_path = Path(args.ragtruth_path)
     ragtruth_data = HallucinationData.from_json(json.loads(ragtruth_path.read_text()))
     ragtruth_train_samples = [sample for sample in ragtruth_data.samples if sample.split == "train"]
@@ -125,6 +124,7 @@ def main():
         train_dataset,
         batch_size=args.batch_size,
         shuffle=True,
+        generator=torch.Generator().manual_seed(args.seed),
         collate_fn=data_collator,
     )
     dev_loader = DataLoader(
